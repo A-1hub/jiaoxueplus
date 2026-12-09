@@ -12,7 +12,7 @@ import common
 import scoring
 import exporter
 
-TYPE_CN = {"single": "单选题", "multi": "多选题", "scale": "量表题（1-5）"}
+TYPE_CN = {"single": "单选题", "multi": "多选题", "scale": "量表题（1-5）", "text": "文本题"}
 ROLE_ORDER = ["teacher", "education_manager", "student"]
 
 
@@ -347,7 +347,7 @@ def _import_evidence(conn, school, region, contact, note, ev_files):
 # ---------------- 题库管理 ----------------
 SECTION_CN = {"basic": "基本情况", "scale": "成熟度（量表）"}
 SECTION_KEY = {v: k for k, v in SECTION_CN.items()}
-TYPE_LIST = ["single", "multi", "scale"]
+TYPE_LIST = ["single", "multi", "scale", "text"]
 
 
 def question_bank(conn):
@@ -418,6 +418,7 @@ def _question_form(conn, role, q):
         options = st.text_area("选项（每行一个；量表题不需要填）", value=options_text)
         required = st.checkbox("必答", value=q["required"] if q else True)
         scored = st.checkbox("计入成熟度得分", value=q["scored"] if q else False)
+        allow_unknown = st.checkbox("允许选择“不清楚”（不计分）", value=q.get("allow_unknown") if q else False)
         dimension = st.text_input("所属维度（仅计入得分的量表题需要）", value=q["dimension"] if q else "")
         if st.form_submit_button("保存题目" if q else "新增题目"):
             if not title.strip():
@@ -428,17 +429,18 @@ def _question_form(conn, role, q):
             sort = q["sort"] if q else conn.execute("SELECT COALESCE(MAX(sort),0)+1 FROM questions WHERE role=?", (role,)).fetchone()[0]
             if q:
                 conn.execute(
-                    """UPDATE questions SET section=?, sort=?, title=?, q_type=?, options=?, required=?, scored=?, dimension=?
+                    """UPDATE questions SET section=?, sort=?, title=?, q_type=?, options=?, required=?, scored=?, dimension=?, allow_unknown=?
                        WHERE id=?""",
                     (SECTION_KEY[sec_cn], sort, title.strip(), type_key, json.dumps(opt_list, ensure_ascii=False),
-                     1 if required else 0, 1 if scored else 0, dimension.strip(), q["id"]),
+                     1 if required else 0, 1 if scored else 0, dimension.strip(),
+                     1 if allow_unknown else 0, q["id"]),
                 )
             else:
                 conn.execute(
-                    """INSERT INTO questions (role, section, sort, title, q_type, options, required, scored, dimension, status)
-                       VALUES (?,?,?,?,?,?,?,?,?, 'active')""",
+                    """INSERT INTO questions (role, section, sort, title, q_type, options, required, scored, dimension, allow_unknown, status)
+                       VALUES (?,?,?,?,?,?,?,?,?,?, 'active')""",
                     (role, SECTION_KEY[sec_cn], sort, title.strip(), type_key, json.dumps(opt_list, ensure_ascii=False),
-                     1 if required else 0, 1 if scored else 0, dimension.strip()),
+                     1 if required else 0, 1 if scored else 0, dimension.strip(), 1 if allow_unknown else 0),
                 )
             conn.commit()
             st.session_state.edit_q = None
@@ -455,6 +457,7 @@ def _edit_question(conn, role, qid):
         "section": qrow["section"], "sort": qrow["sort"], "title": qrow["title"],
         "q_type": qrow["q_type"], "options": json.loads(qrow["options"] or "[]"),
         "required": bool(qrow["required"]), "scored": bool(qrow["scored"]), "dimension": qrow["dimension"] or "",
+        "allow_unknown": bool(qrow["allow_unknown"]) if "allow_unknown" in qrow.keys() else False,
     }
     _question_form(conn, role, q)
 
