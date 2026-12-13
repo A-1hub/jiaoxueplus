@@ -11,6 +11,7 @@ import db
 import common
 import scoring
 import exporter
+import coze_client
 
 TYPE_CN = {"single": "单选题", "multi": "多选题", "scale": "量表题（1-5）", "text": "文本题"}
 ROLE_ORDER = ["teacher", "education_manager", "student"]
@@ -76,7 +77,7 @@ def dashboard(conn):
     st.caption("加权规则：教师 35%、教学管理者 35%、学生 30%；某身份无样本时按其余权重重新归一。")
     summary = _school_summary(conn)
     st.dataframe(summary.head(12), use_container_width=True, hide_index=True)
-           coze_client.render(conn, summary)
+    coze_client.render(conn, summary)
     st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown("<div class='card'>", unsafe_allow_html=True)
