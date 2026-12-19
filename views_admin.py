@@ -12,6 +12,8 @@ import common
 import scoring
 import exporter
 import coze_client
+import views_report
+import model_spec as ms
 
 TYPE_CN = {"single": "单选题", "multi": "多选题", "scale": "量表题（1-5）", "text": "文本题"}
 ROLE_ORDER = ["teacher", "education_manager", "student"]
@@ -157,9 +159,12 @@ def evidence(conn):
 # ---------------- 校级汇总 ----------------
 def schools(conn):
     st.subheader("校级汇总与诊断")
-    st.caption("加权规则：教师 35%、教学管理者 35%、学生 30%；某身份无样本时按其余权重重新归一。材料列表示该校是否提交过佐证材料。")
+    st.caption("综合得分 D：有逐题作答记录的学校按 A1—A3 三层层得分加权计算；仅有汇总分数的学校暂按教师 35%、"
+               "教学管理者 35%、学生 30% 加权（某身份无样本时按其余权重归一）。材料列表示该校是否提交过佐证材料。")
     summary = _school_summary(conn)
     st.dataframe(summary, use_container_width=True, hide_index=True)
+    coze_client.render(conn, summary)
+    views_report.render(conn)
 
 
 def _school_summary(conn):
@@ -177,19 +182,24 @@ def _school_summary(conn):
         for role in ROLE_ORDER:
             vals = [x["score"] for x in rs if x["role"] == role and x["score"] is not None]
             group[role] = scoring.score_from_values(vals) if vals else None
-        total = scoring.school_weighted(group)
-        code, name, _ = scoring.level_from_score(total)
+        role_total = scoring.school_weighted(group)
+        # 有逐题明细时按 A1—A3 / B1—B13 口径算综合得分 D，否则退回三类主体加权分
+        ind_sc, _ = ms.indicator_scores(conn, school)
+        layer_sc = ms.layer_scores(ind_sc)
+        model_total = ms.overall_score(layer_sc)
+        total = model_total if model_total is not None else role_total
+        code, name, _ = ms.level_of(total)
         rows.append({
             "学校": school,
             "教师": group["teacher"] if group["teacher"] is not None else "—",
             "管理者": group["education_manager"] if group["education_manager"] is not None else "—",
             "学生": group["student"] if group["student"] is not None else "—",
-            "加权总分": total if total is not None else "—",
+            "综合得分D": total if total is not None else "—",
             "等级": f"{code} {name}" if total is not None else "—",
             "佐证": "已提交" if school in ev_schools else "未提交",
         })
-    rows.sort(key=lambda x: (x["加权总分"] == "—", -(x["加权总分"] if isinstance(x["加权总分"], float) else 0)))
-    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=["学校", "教师", "管理者", "学生", "加权总分", "等级", "佐证"])
+    rows.sort(key=lambda x: (x["综合得分D"] == "—", -(x["综合得分D"] if isinstance(x["综合得分D"], float) else 0)))
+    return pd.DataFrame(rows) if rows else pd.DataFrame(columns=["学校", "教师", "管理者", "学生", "综合得分D", "等级", "佐证"])
 
 
 # ---------------- 导入答卷 / 材料 ----------------
