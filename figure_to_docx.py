@@ -158,7 +158,7 @@ class Builder:
         bold = ' b="1"' if str(weight) in ("bold", "700", "600", "800", "900") else ""
         it = ' i="1"' if italic else ""
         # 磅值 = px * 每 px 厘米数 * 360000 / 12700；w:sz 以半磅为单位，故再乘 2
-        fsz = int(round(size * self.scale_cm * 360000 / 12700 * 2))  # 与 SVG 等号：磅值×2 得到半磅
+        fsz = int(round(size * self.scale_cm * 360000 / 12700 * 2 * 1.15))  # 与 SVG 等号：磅值×2 得到半磅
         fill = _fill_xml(color or "000000", opacity)
         spc = f'<w:spacing w:val="{int(ls * 20)}"/>' if ls else ""
         self.add(f"""
