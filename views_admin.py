@@ -163,7 +163,6 @@ def schools(conn):
                "教学管理者 35%、学生 30% 加权（某身份无样本时按其余权重归一）。材料列表示该校是否提交过佐证材料。")
     summary = _school_summary(conn)
     st.dataframe(summary, use_container_width=True, hide_index=True)
-    coze_client.render(conn, summary)
     views_report.render(conn)
 
 
