@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """校级汇总页的"智能诊断"面板：选一所学校，点按钮，扣子写诊断，结果入库并显示。
 
-单文件、零新增依赖（只用标准库 urllib），放进仓库根目录，在 views_admin.py 里加一行调用即可。
+单文件、零新增依赖（只用标准库 urllib）。
+调用方式：扣子 v3 对话接口 + 流式（stream=True），直接从同一条 SSE 流里取回答，
+不再依赖 /chat/retrieve 与 /chat/message/list（这两个接口在部分令牌下会返回
+4100 authentication is invalid）。
 未配置令牌时按钮照常显示，点了只给提示，不影响系统其它功能。
 """
 import json
@@ -80,19 +83,63 @@ def _answers(data):
     return "\n\n".join(out).strip()
 
 
-def _get(url, token):
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer %s" % token})
-    with urllib.request.urlopen(req, timeout=60) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+def _stream(token, bot_id, text, wait_seconds=180):
+    """流式调用：从 SSE 里累积 answer 内容。"""
+    body = json.dumps({
+        "bot_id": bot_id,
+        "user_id": "eval-system",
+        "stream": True,
+        "auto_save_history": True,
+        "additional_messages": [{"role": "user", "content": text, "content_type": "text"}],
+    }).encode("utf-8")
+    req = urllib.request.Request(API, data=body, method="POST", headers={
+        "Authorization": "Bearer %s" % token,
+        "Content-Type": "application/json",
+        "Accept": "text/event-stream",
+    })
+    chunks = []
+    final = ""
+    event = ""
+    with urllib.request.urlopen(req, timeout=wait_seconds) as resp:
+        for raw in resp:
+            line = raw.decode("utf-8", "ignore").strip("\r\n")
+            if line.startswith("event:"):
+                event = line[6:].strip()
+                continue
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if not payload or payload == "[DONE]":
+                continue
+            try:
+                obj = json.loads(payload)
+            except Exception:
+                continue
+            if event == "conversation.message.delta":
+                if obj.get("type") == "answer" and obj.get("role") == "assistant":
+                    chunks.append(obj.get("content") or "")
+            elif event == "conversation.message.completed":
+                if obj.get("type") == "answer" and obj.get("role") == "assistant":
+                    c = (obj.get("content") or "").strip()
+                    if c:
+                        final = c
+            elif event in ("conversation.chat.failed", "error"):
+                msg = ((obj.get("last_error") or {}).get("msg")
+                       or obj.get("msg")
+                       or json.dumps(obj, ensure_ascii=False)[:200])
+                raise RuntimeError("扣子返回错误：%s" % msg)
+            elif event == "done":
+                break
+    if final:
+        return final
+    txt = "".join(chunks).strip()
+    if txt:
+        return txt
+    raise RuntimeError("扣子没有返回任何回答内容")
 
 
-def _call(token, bot_id, text, wait_seconds=180):
-    """调用扣子 v3 对话接口。
-
-    v3 接口在 stream=False 时通常立即返回 status=in_progress（模型还在生成），
-    必须用 conversation_id + chat_id 轮询 /chat/retrieve 直到 completed，
-    再取 /chat/message/list 里的 answer 消息，否则永远拿不到回答。
-    """
+def _plain(token, bot_id, text, wait_seconds=180):
+    """非流式 + 轮询兜底（流式被中间层截断时使用）。"""
     body = json.dumps({
         "bot_id": bot_id,
         "user_id": "eval-system",
@@ -108,40 +155,47 @@ def _call(token, bot_id, text, wait_seconds=180):
         data = json.loads(resp.read().decode("utf-8"))
     if data.get("code") not in (0, None):
         raise RuntimeError("接口返回 code=%s msg=%s" % (data.get("code"), data.get("msg")))
-
     answer = _answers(data)
     if answer:
         return answer
-
     node = data.get("data") or {}
     chat_id, conv_id = node.get("id"), node.get("conversation_id")
     status = node.get("status")
     if not chat_id or not conv_id:
         raise RuntimeError("扣子没有返回会话信息：%s" % json.dumps(data, ensure_ascii=False)[:300])
-
-    deadline = time.time() + wait_seconds
     query = urllib.parse.urlencode({"conversation_id": conv_id, "chat_id": chat_id})
+    deadline = time.time() + wait_seconds
     while status == "in_progress" and time.time() < deadline:
         time.sleep(2)
         try:
-            data = _get("%s/retrieve?%s" % (API, query), token)
+            req = urllib.request.Request("%s/retrieve?%s" % (API, query),
+                                         headers={"Authorization": "Bearer %s" % token})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            status = (data.get("data") or {}).get("status") or status
         except Exception:
             continue
-        status = (data.get("data") or {}).get("status") or status
-
-    if status == "in_progress":
-        raise RuntimeError("扣子生成超过 %d 秒仍未完成，请稍后重试（会话 %s）" % (wait_seconds, conv_id))
     if status != "completed":
-        node = data.get("data") or {}
-        err = node.get("last_error") or {}
-        raise RuntimeError("扣子任务结束状态 %s：%s" % (status, err.get("msg") or "无详细信息"))
-
-    data = _get("%s/message/list?%s" % (API, query), token)
+        raise RuntimeError("扣子任务未完成，状态 %s" % status)
+    req = urllib.request.Request("%s/message/list?%s" % (API, query),
+                                 headers={"Authorization": "Bearer %s" % token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
     answer = _answers(data)
     if answer:
         return answer
-    raise RuntimeError("扣子已完成但没有返回 answer 内容，原始返回：%s"
+    raise RuntimeError("扣子已完成但没有返回 answer 内容：%s"
                        % json.dumps(data, ensure_ascii=False)[:300])
+
+
+def _call(token, bot_id, text, wait_seconds=180):
+    try:
+        return _stream(token, bot_id, text, wait_seconds)
+    except Exception as e1:
+        try:
+            return _plain(token, bot_id, text, wait_seconds)
+        except Exception as e2:
+            raise RuntimeError("%s；兜底重试也失败：%s" % (e1, e2))
 
 
 def render(conn, summary):
