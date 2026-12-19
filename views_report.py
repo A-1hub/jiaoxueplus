@@ -11,25 +11,12 @@ import report_figure as rf
 
 @st.cache_data(show_spinner=False)
 def _build(school, cache_key):
-    """生成评估图；转 PNG / PDF / Word 依赖系统 cairo 库，
-    云端若缺库则自动降级为只出 SVG，绝不让整页崩掉。"""
     conn = db.get_conn()
     payload = rf.report_payload(conn, school)
     svg = rf.build_svg(payload)
-    png = pdf = docx = None
-    try:
-        png = rf.to_png(svg, scale=1)
-    except Exception:
-        png = None
-    try:
-        pdf = rf.to_pdf(svg)
-    except Exception:
-        pdf = None
-    try:
-        hi = rf.to_png(svg, scale=2)
-        docx = rf.to_docx(payload, svg, hi)
-    except Exception:
-        docx = None
+    png = rf.to_png(svg, scale=1)
+    pdf = rf.to_pdf(svg)
+    docx = rf.to_docx(payload, svg, rf.to_png(svg, scale=2))
     conn.close()
     return payload, svg.encode("utf-8"), png, pdf, docx
 
@@ -60,50 +47,35 @@ def render(conn):
     m2.metric("成熟度等级", f"{code} {name}" if d_score is not None else "—")
     m3.metric("逐题明细", "已覆盖" if payload["has_detail"] else "缺失（汇总导入）")
 
-    if png_bytes:
-        st.image(png_bytes, width="stretch")
-    else:
-        import base64
-        b64 = base64.b64encode(svg_bytes).decode("ascii")
-        st.markdown(
-            f'<img src="data:image/svg+xml;base64,{b64}" style="width:100%;height:auto;">',
-            unsafe_allow_html=True,
-        )
-        st.caption("当前环境未装 cairo 库，预览用 SVG 直接显示；补齐 packages.txt 后 PNG / PDF / Word 会自动恢复。")
+    st.image(png_bytes, width="stretch")
 
     safe = school.replace("/", "_")
-    cols = st.columns(4)
-    cols[0].download_button("下载 SVG（矢量）", svg_bytes, file_name=f"{safe}_评估图.svg",
-                            mime="image/svg+xml", width="stretch")
-    if png_bytes:
-        cols[1].download_button("下载 PNG（高清）", png_bytes, file_name=f"{safe}_评估图.png",
-                                mime="image/png", width="stretch")
-    if pdf_bytes:
-        cols[2].download_button("下载 PDF", pdf_bytes, file_name=f"{safe}_评估图.pdf",
-                                mime="application/pdf", width="stretch")
-    if docx_bytes:
-        cols[3].download_button("下载 Word（可编辑）", docx_bytes,
-                                file_name=f"{safe}_评估图（Word可编辑）.docx",
-                                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                width="stretch")
+    d1, d2, d3, d4 = st.columns(4)
+    d1.download_button("下载 SVG（矢量）", svg_bytes, file_name=f"{safe}_评估图.svg",
+                       mime="image/svg+xml", width="stretch")
+    d2.download_button("下载 PNG（高清）", png_bytes, file_name=f"{safe}_评估图.png",
+                       mime="image/png", width="stretch")
+    d3.download_button("下载 PDF", pdf_bytes, file_name=f"{safe}_评估图.pdf",
+                       mime="application/pdf", width="stretch")
+    d4.download_button("下载 Word（可编辑）", docx_bytes,
+                       file_name=f"{safe}_评估图（Word可编辑）.docx",
+                       mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                       width="stretch")
 
     if len(names) > 1:
         if st.button("批量打包全部学校（SVG + PNG + PDF + Word）"):
-            try:
-                st.session_state["_rpt_zip"] = rf.export_zip(conn, names)
-            except Exception as e:
-                st.warning(f"打包失败：{e}")
+            st.session_state["_rpt_zip"] = rf.export_zip(conn, names)
         if st.session_state.get("_rpt_zip"):
             st.download_button("下载全部学校的评估图（ZIP）", st.session_state["_rpt_zip"],
                                file_name="各校评估图.zip", mime="application/zip")
 
     with st.expander("Word 可编辑版怎么用"):
         st.markdown(
-            "1. 下载后用 Word 打开，图中元素是以 **矢量 SVG** 嵌入的，放大不虚。\n"
-            "2. 右键单击图片 → **转换为形状**（Word 2016 及以上），图就拆成一个个可改的形状，"
-            "文字、颜色、位置都能直接编辑。\n"
-            "3. 若右键没有该菜单（WPS 或较旧版本），直接用下载的 **SVG** 文件，"
-            "或在 PPT 里打开 SVG 后另存为图片再插入。"
+            "1. 下载后用 Word 或 WPS 打开，**不用做任何转换**——图里的每个色块、箭头、文字"
+            "从一开始就是 Word 原生矢量形状。\n"
+            "2. 直接单击任意元素即可选中，拖动改位置、在“形状格式”里改填充色或线宽、"
+            "双击文字块直接改字；放大到任意倍数都不虚。\n"
+            "3. 与 Word 版本无关，Word 2010 / 2016 / 2019 / 365 与 WPS 都一样能直接编辑。"
         )
 
     with st.expander("分级口径与指标对应关系"):

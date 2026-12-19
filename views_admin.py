@@ -11,7 +11,7 @@ import db
 import common
 import scoring
 import exporter
-import coze_client
+import coze_panel
 import views_report
 import model_spec as ms
 
@@ -95,12 +95,7 @@ def dashboard(conn):
         st.info("暂无提交")
     st.markdown("</div>", unsafe_allow_html=True)
 
-    ai_enabled = conn.execute("SELECT value FROM app_config WHERE key='AI_ENABLED'").fetchone()
-    model = conn.execute("SELECT value FROM app_config WHERE key='AI_MODEL'").fetchone()
-    ai_txt = f"大模型分析：{'已启用' if ai_enabled and ai_enabled['value']=='1' else '未启用'}"
-    if model:
-        ai_txt += f"，模型 {model['value']}"
-    st.caption(ai_txt)
+    st.caption("智能诊断由「校级汇总 → 生成诊断」调用扣子智能体生成。")
 
 
 # ---------------- 答卷明细 ----------------
@@ -158,11 +153,11 @@ def evidence(conn):
 # ---------------- 校级汇总 ----------------
 def schools(conn):
     st.subheader("校级汇总与诊断")
-    st.caption("综合得分 D：有逐题作答记录的学校按 A1—A3 三层层得分加权计算；仅有汇总分数的学校暂按教师 35%、"
-               "教学管理者 35%、学生 30% 加权（某身份无样本时按其余权重归一）。材料列表示该校是否提交过佐证材料。")
+    st.caption("综合得分 D：有逐题明细的学校按 A1—A3 三层层得分加权计算；仅有汇总分数的学校暂按教师 35%、"
+               "教学管理者 35%、学生 30% 加权（缺样本时其余权重归一）。材料列表示该校是否提交过佐证材料。")
     summary = _school_summary(conn)
     st.dataframe(summary, use_container_width=True, hide_index=True)
-    coze_client.render(conn, summary)
+    coze_panel.render(conn, summary)
     views_report.render(conn)
 
 
