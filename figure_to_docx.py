@@ -12,6 +12,52 @@ NS = {"s": "http://www.w3.org/2000/svg", "xlink": "http://www.w3.org/1999/xlink"
 EMU_PER_IN = 914400
 
 
+
+# ---- 用真实字体量文字宽度，保证 Word 里与 SVG 排布一致 ----
+_FONT_CACHE = {}
+_FONT_CANDIDATES = {
+    False: ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"],
+    True: ["/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+           "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
+}
+
+
+def _font(bold, px):
+    key = (bool(bold), max(int(px), 8))
+    if key in _FONT_CACHE:
+        return _FONT_CACHE[key]
+    f = None
+    try:
+        from PIL import ImageFont
+        for path in _FONT_CANDIDATES[bool(bold)]:
+            try:
+                f = ImageFont.truetype(path, key[1])
+                break
+            except Exception:
+                continue
+    except Exception:
+        f = None
+    _FONT_CACHE[key] = f
+    return f
+
+
+def text_width(s, size, bold=False, ls=0):
+    """返回文字在 SVG 坐标系里的像素宽度。"""
+    f = _font(bold, max(size, 8) * 4)
+    extra = ls * max(len(s) - 1, 0)
+    if f is None:
+        w = sum(1.0 if ord(c) > 127 else 0.56 for c in s) * size
+        return w + extra
+    try:
+        w = f.getlength(s) / 4.0 * (size / max(size, 8))
+    except Exception:
+        w = sum(1.0 if ord(c) > 127 else 0.56 for c in s) * size
+    return w + extra
+
+
 GRAD_MAP = {"hdr": "24599B"}
 
 
@@ -73,6 +119,7 @@ class Builder:
         self.scale_cm = (page_w_cm - 2 * left_cm) / svg_w
         self.emu = int(self.scale_cm * 360000)  # 1cm = 360000 EMU
         self.shapes = []
+        self.texts = []
         self.depth = 0
 
     # ---- 坐标换算 ----
@@ -88,34 +135,45 @@ class Builder:
     def add(self, xml):
         self.shapes.append(xml)
 
+    def add_text(self, xml):
+        self.texts.append(xml)
+
     # ---- 文本 ----
     def text(self, x, y, s, size, color, weight="normal", anchor="start", opacity=1.0,
-             ls=0, italic=False):
+             ls=0, italic=False, rot=0.0, rcx=0.0, rcy=0.0):
         if not s:
             return
-        w = max(len(s) * size * (1.0 + (ls / max(size, 6))), size * 1.2) * 1.02
-        h = size * 1.42
-        left = {"start": x, "middle": x - w / 2, "end": x - w}[anchor]
-        top = y - size * 0.96
-        align = {"start": "l", "middle": "ctr", "end": "r"}[anchor]
+        bold_w = str(weight) in ("bold", "700", "600", "800", "900")
+        glyph = text_width(s, size, bold_w, ls)
+        w = glyph * 1.18 + size * 0.6   # 文本框留余量，避免最后一个字被挤到下一行
+        h = size * 1.9
+        if rot:
+            # 被 rotate(a cx cy) 包住的文字：以旋转中心为中心摆一个横排文本框，再整体旋转
+            left = rcx - glyph / 2
+            top = rcy - h / 2
+        else:
+            left = {"start": x, "middle": x - glyph / 2, "end": x - glyph}[anchor]
+            top = y - size * 1.2
+        align = "l"
         bold = ' b="1"' if str(weight) in ("bold", "700", "600", "800", "900") else ""
         it = ' i="1"' if italic else ""
-        fsz = int(round(size * self.scale_cm * 360000 / 12700))
+        # 磅值 = px * 每 px 厘米数 * 360000 / 12700；w:sz 以半磅为单位，故再乘 2
+        fsz = int(round(size * self.scale_cm * 360000 / 12700 * 2))  # 与 SVG 等号：磅值×2 得到半磅
         fill = _fill_xml(color or "000000", opacity)
         spc = f'<w:spacing w:val="{int(ls * 20)}"/>' if ls else ""
         self.add(f"""
 <w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>
-<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{1000+self.depth}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
+<wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="{120000+self.depth}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">
 <wp:simplePos x="0" y="0"/>
 <wp:positionH relativeFrom="page"><wp:posOffset>{int(self.cm(left))}</wp:posOffset></wp:positionH>
 <wp:positionV relativeFrom="page"><wp:posOffset>{int(self.cv(top))}</wp:posOffset></wp:positionV>
 <wp:extent cx="{self.sz(w)}" cy="{self.sz(h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>
 <wp:docPr id="{2000+self.depth}" name="Text {self.depth}"/>
 <a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">
-<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{self.sz(w)}" cy="{self.sz(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr>
+<wps:wsp><wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm{(' rot="%d"' % int(round(rot*60000))) if rot else ''}><a:off x="0" y="0"/><a:ext cx="{self.sz(w)}" cy="{self.sz(h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></wps:spPr>
 <wps:txbx><w:txbxContent><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="{align}"/>{spc}<w:rPr><w:rFonts w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:eastAsia="微软雅黑"/><w:sz w:val="{fsz}"/><w:szCs w:val="{fsz}"/><w:color w:val="{color or '000000'}"/>{('<w:b/>' if bold else '')}{('<w:i/>' if italic else '')}</w:rPr></w:pPr>
 <w:r><w:rPr><w:rFonts w:ascii="微软雅黑" w:hAnsi="微软雅黑" w:eastAsia="微软雅黑"/><w:sz w:val="{fsz}"/><w:szCs w:val="{fsz}"/><w:color w:val="{color or '000000'}"/>{('<w:b/>' if bold else '')}{('<w:i/>' if italic else '')}</w:rPr><w:t xml:space="preserve">{s}</w:t></w:r></w:p></w:txbxContent></wps:txbx>
-<wps:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t" anchorCtr="0"><a:noAutofit/></wps:bodyPr>
+<wps:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr" anchorCtr="0"><a:spAutoFit/></wps:bodyPr>
 </wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r>""")
         self.depth += 1
 
@@ -181,6 +239,19 @@ class Builder:
 
 def parse_and_build(svg_text, builder):
     root = ET.fromstring(svg_text)
+    _parents = {c: p for p in root.iter() for c in p}
+
+    def _rot_of(el):
+        a, cx, cy = 0.0, 0.0, 0.0
+        node = _parents.get(el)
+        while node is not None:
+            tr = node.get("transform") or ""
+            m = re.search(r"rotate\(\s*([-\d.]+)[ ,]+([-\d.]+)[ ,]+([-\d.]+)", tr)
+            if m:
+                a, cx, cy = float(m.group(1)), float(m.group(2)), float(m.group(3))
+                break
+            node = _parents.get(node)
+        return a, cx, cy
     # 收集 marker 箭头颜色
     for el in root.iter():
         tag = el.tag.split("}")[-1]
@@ -224,7 +295,8 @@ def parse_and_build(svg_text, builder):
             builder.text(_num(g.get("x")), _num(g.get("y")), content,
                          _num(g.get("font-size", 16), 16), _hex(g.get("fill"), "000000"),
                          g.get("font-weight", "normal"), g.get("text-anchor", "start"), op,
-                         _num(g.get("letter-spacing", 0)), g.get("font-style") == "italic")
+                         _num(g.get("letter-spacing", 0)), g.get("font-style") == "italic",
+                         *_rot_of(el))
     return builder
 
 
@@ -253,7 +325,7 @@ RELS = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 
 
 def write_docx(builder, path, title=""):
-    body = "".join(builder.shapes)
+    body = "".join(builder.shapes) + "".join(builder.texts)
     head = DOC_HEAD + ('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>'
                        + body + '</w:p>')
     tail = DOC_TAIL.format(w=int(builder.pw / 2.54 * 1440), h=int(builder.ph / 2.54 * 1440),
@@ -271,7 +343,7 @@ def build_docx_bytes(builder):
     """返回 docx 字节流（Streamlit 下载用）。"""
     import io as _io
     import zipfile as _zip
-    body = "".join(builder.shapes)
+    body = "".join(builder.shapes) + "".join(builder.texts)
     head = DOC_HEAD + ('<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>' + body + '</w:p>')
     tail = DOC_TAIL.format(w=int(builder.pw / 2.54 * 1440), h=int(builder.ph / 2.54 * 1440),
                            mt=int(0.3 / 2.54 * 1440), mb=int(0.3 / 2.54 * 1440),
