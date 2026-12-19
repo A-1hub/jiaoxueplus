@@ -79,7 +79,6 @@ def dashboard(conn):
     st.caption("加权规则：教师 35%、教学管理者 35%、学生 30%；某身份无样本时按其余权重重新归一。")
     summary = _school_summary(conn)
     st.dataframe(summary.head(12), use_container_width=True, hide_index=True)
-    coze_client.render(conn, summary)
     st.markdown("</div>", unsafe_allow_html=True)
 
     st.markdown("<div class='card'>", unsafe_allow_html=True)
@@ -163,6 +162,7 @@ def schools(conn):
                "教学管理者 35%、学生 30% 加权（某身份无样本时按其余权重归一）。材料列表示该校是否提交过佐证材料。")
     summary = _school_summary(conn)
     st.dataframe(summary, use_container_width=True, hide_index=True)
+    coze_client.render(conn, summary)
     views_report.render(conn)
 
 
