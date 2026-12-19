@@ -6,7 +6,7 @@
 Word / WPS 打开后每个文字块、色块、箭头都是独立形状，不需要“转换为形状”这一步。
 """
 import re
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET, docx_zoom as _docx_zoom
 
 NS = {"s": "http://www.w3.org/2000/svg", "xlink": "http://www.w3.org/1999/xlink"}
 EMU_PER_IN = 914400
@@ -353,4 +353,4 @@ def build_docx_bytes(builder):
         z.writestr("[Content_Types].xml", CONTENT_TYPES)
         z.writestr("_rels/.rels", RELS)
         z.writestr("word/document.xml", head + tail)
-    return buf.getvalue()
+    return _docx_zoom.rezip(buf.getvalue())
