@@ -6,6 +6,8 @@
 """
 import json
 import os
+import time
+import urllib.parse
 import urllib.request
 
 import streamlit as st
@@ -70,7 +72,27 @@ def _prompt(school, group, counts, w, level):
     return "\n".join(lines)
 
 
-def _call(token, bot_id, text):
+def _answers(data):
+    out = []
+    for m in (data.get("data") or {}).get("messages") or []:
+        if m.get("type") == "answer" and m.get("content"):
+            out.append(m["content"].strip())
+    return "\n\n".join(out).strip()
+
+
+def _get(url, token):
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer %s" % token})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _call(token, bot_id, text, wait_seconds=180):
+    """调用扣子 v3 对话接口。
+
+    v3 接口在 stream=False 时通常立即返回 status=in_progress（模型还在生成），
+    必须用 conversation_id + chat_id 轮询 /chat/retrieve 直到 completed，
+    再取 /chat/message/list 里的 answer 消息，否则永远拿不到回答。
+    """
     body = json.dumps({
         "bot_id": bot_id,
         "user_id": "eval-system",
@@ -86,10 +108,40 @@ def _call(token, bot_id, text):
         data = json.loads(resp.read().decode("utf-8"))
     if data.get("code") not in (0, None):
         raise RuntimeError("接口返回 code=%s msg=%s" % (data.get("code"), data.get("msg")))
-    for m in (data.get("data") or {}).get("messages") or []:
-        if m.get("type") == "answer" and m.get("content"):
-            return m["content"].strip()
-    raise RuntimeError("没有取到回答内容，原始返回：%s" % json.dumps(data, ensure_ascii=False)[:300])
+
+    answer = _answers(data)
+    if answer:
+        return answer
+
+    node = data.get("data") or {}
+    chat_id, conv_id = node.get("id"), node.get("conversation_id")
+    status = node.get("status")
+    if not chat_id or not conv_id:
+        raise RuntimeError("扣子没有返回会话信息：%s" % json.dumps(data, ensure_ascii=False)[:300])
+
+    deadline = time.time() + wait_seconds
+    query = urllib.parse.urlencode({"conversation_id": conv_id, "chat_id": chat_id})
+    while status == "in_progress" and time.time() < deadline:
+        time.sleep(2)
+        try:
+            data = _get("%s/retrieve?%s" % (API, query), token)
+        except Exception:
+            continue
+        status = (data.get("data") or {}).get("status") or status
+
+    if status == "in_progress":
+        raise RuntimeError("扣子生成超过 %d 秒仍未完成，请稍后重试（会话 %s）" % (wait_seconds, conv_id))
+    if status != "completed":
+        node = data.get("data") or {}
+        err = node.get("last_error") or {}
+        raise RuntimeError("扣子任务结束状态 %s：%s" % (status, err.get("msg") or "无详细信息"))
+
+    data = _get("%s/message/list?%s" % (API, query), token)
+    answer = _answers(data)
+    if answer:
+        return answer
+    raise RuntimeError("扣子已完成但没有返回 answer 内容，原始返回：%s"
+                       % json.dumps(data, ensure_ascii=False)[:300])
 
 
 def render(conn, summary):
