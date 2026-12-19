@@ -391,44 +391,13 @@ def to_pdf(svg_text):
     return cairosvg.svg2pdf(bytestring=svg_text.encode("utf-8"))
 
 
-def to_docx(payload, svg_text, png_bytes):
-    """生成含 SVG 的 Word 文档：Word 2016+ 打开后右键“转换为形状”即可逐块编辑。"""
-    from docx import Document
-    from docx.shared import Cm, Pt
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-    from docx.enum.section import WD_ORIENT
-
-    doc = Document()
-    sec = doc.sections[0]
-    sec.orientation = WD_ORIENT.LANDSCAPE
-    sec.page_width, sec.page_height = Cm(42.0), Cm(29.7)
-    for m in ("left_margin", "right_margin"):
-        setattr(sec, m, Cm(1.2))
-    sec.top_margin = Cm(1.2)
-    sec.bottom_margin = Cm(1.0)
-
-    p = doc.add_paragraph()
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = p.add_run(f"{payload['school']} · 中小学教学数字化转型成熟度评估图")
-    run.bold = True
-    run.font.size = Pt(15)
-    run.font.name = "黑体"
-
-    pic_p = doc.add_paragraph()
-    pic_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    doc.add_picture(io.BytesIO(png_bytes), width=Cm(29.0))
-
-    note = doc.add_paragraph()
-    note.alignment = WD_ALIGN_PARAGRAPH.LEFT
-    r = note.add_run("说明：本图为矢量图形对象。在 Word 2016 及以上版本中，右键单击图片并选择"
-                     "“转换为形状”，即可像编辑形状一样修改图中文字、颜色与位置；"
-                     "若为 WPS 或较早版本 Word，可直接使用同目录下的 SVG 文件。")
-    r.font.size = Pt(9)
-    r.font.name = "宋体"
-
-    raw = io.BytesIO()
-    doc.save(raw)
-    return _inject_svg(raw.getvalue(), svg_text)
+def to_docx(payload, svg_text, png_bytes=None):
+    """导出 Word：图里的文字/色块/箭头全部是 Word 原生形状，打开即可点选修改。"""
+    import figure_to_docx as f2d
+    b = f2d.Builder(page_w_cm=42.0, page_h_cm=29.7, svg_w=W, svg_h=H,
+                    left_cm=1.0, top_cm=0.9)
+    f2d.parse_and_build(svg_text, b)
+    return f2d.build_docx_bytes(b)
 
 
 def _inject_svg(docx_bytes, svg_text):
