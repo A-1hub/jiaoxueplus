@@ -394,8 +394,8 @@ def to_pdf(svg_text):
 def to_docx(payload, svg_text, png_bytes=None):
     """导出 Word：图里的文字/色块/箭头全部是 Word 原生形状，打开即可点选修改。"""
     import figure_to_docx as f2d
-    b = f2d.Builder(page_w_cm=42.0, page_h_cm=29.7, svg_w=W, svg_h=H,
-                    left_cm=1.0, top_cm=0.9)
+    b = f2d.Builder(page_w_cm=29.7, page_h_cm=21.0, svg_w=W, svg_h=H,
+                    left_cm=0.6, top_cm=0.5)
     f2d.parse_and_build(svg_text, b)
     return f2d.build_docx_bytes(b)
 
