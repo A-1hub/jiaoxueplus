@@ -144,7 +144,8 @@ class Builder:
         if not s:
             return
         bold_w = str(weight) in ("bold", "700", "600", "800", "900")
-        size = size * 1.15; ls = ls * 1.15; glyph = text_width(s, size, bold_w, ls)
+        _b = 1.18 if size >= 22 else (1.30 if size >= 15 else 1.40)
+        size = size * _b; ls = ls * _b; glyph = text_width(s, size, bold_w, ls)
         w = glyph * 1.18 + size * 0.6   # 文本框留余量，避免最后一个字被挤到下一行
         h = size * 1.9
         if rot:
